@@ -15,6 +15,8 @@
 #include <windows.h>
 #include <objbase.h>
 #include <directmanipulation.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
 #include "kx_diag.h"
 
 extern "C" {
@@ -70,6 +72,15 @@ static const GUID kIID_DmUpdateManager    = {0xb0ae62fd,0xbe34,0x46e7,{0x9c,0xaa
 static const GUID kIID_DmViewport         = {0x28b85a3d,0x60a0,0x48bd,{0x9b,0xa1,0x5c,0xe8,0xd9,0xea,0x3a,0x6d}};
 static const GUID kIID_DmContent          = {0xb89962cb,0x3d89,0x442b,{0xbb,0x58,0x50,0x98,0xfa,0x0f,0x9f,0x16}};
 static const GUID kIID_DmPrimaryContent   = {0xc12851e4,0x1698,0x4625,{0xb9,0xb1,0x7c,0xa3,0xec,0x18,0x63,0x0b}};
+
+// WASAPI / MMDevice GUIDs (Windows 7 lacks IAudioClient2 / IAudioClient3)
+static const GUID kCLSID_MMDeviceEnum     = {0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
+static const GUID kIID_IMMDeviceEnum      = {0xa95664d2,0x9614,0x4f35,{0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6}};
+static const GUID kIID_IMMDeviceColl      = {0x0bd7a1be,0x7a1a,0x44db,{0x83,0x97,0xcc,0x53,0x92,0x38,0x7b,0x5e}};
+static const GUID kIID_IMMDevice          = {0xd666063f,0x1587,0x4e43,{0x81,0xf1,0xb9,0x48,0xe8,0x07,0x36,0x3f}};
+static const GUID kIID_IAudioClient       = {0x1cb9ad4c,0xdbfa,0x4c32,{0xb1,0x78,0xc2,0xf5,0x68,0xa7,0x03,0xb2}};
+static const GUID kIID_IAudioClient2      = {0x726778cd,0xf60a,0x4eda,{0x82,0xde,0xe4,0x76,0x10,0xcd,0x78,0xaa}};
+static const GUID kIID_IAudioClient3      = {0x7ed4ee07,0x8e67,0x4cd4,{0x8c,0x1a,0x2b,0x7a,0x59,0x87,0xad,0x42}};
 
 static void WriteIdentityMatrix(float *m, DWORD count) {
     if (!m || count < 6) return;
@@ -280,6 +291,323 @@ public:
     }
 };
 
+///////////////////////////////////////////////////////////////////////////////
+// WASAPI IAudioClient2 / IAudioClient3 Wrapper over Windows 7 IAudioClient
+///////////////////////////////////////////////////////////////////////////////
+
+class KxAudioClient3 : public IAudioClient3 {
+    volatile LONG refCount_;
+    IAudioClient *inner_;
+    AudioClientProperties props_;
+
+    static UINT32 PeriodToFrames(REFERENCE_TIME hns, DWORD sampleRate) {
+        if (hns <= 0 || sampleRate == 0) return 480;
+        ULONGLONG num = (ULONGLONG)hns * (ULONGLONG)sampleRate + 5000000ULL;
+        UINT32 frames = (UINT32)(num / 10000000ULL);
+        return frames ? frames : 1;
+    }
+
+public:
+    KxAudioClient3(IAudioClient *inner) : refCount_(1), inner_(inner) {
+        inner_->AddRef();
+        memset(&props_, 0, sizeof(props_));
+        props_.cbSize = sizeof(props_);
+    }
+    ~KxAudioClient3() {
+        if (inner_) inner_->Release();
+    }
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+        if (!ppv) return E_POINTER;
+        if (GuidEq(riid, kIID_IUnknown) || GuidEq(riid, kIID_IAudioClient) ||
+            GuidEq(riid, kIID_IAudioClient2) || GuidEq(riid, kIID_IAudioClient3)) {
+            *ppv = static_cast<IAudioClient3 *>(this);
+            AddRef();
+            return S_OK;
+        }
+        return inner_->QueryInterface(riid, ppv);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refCount_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = (ULONG)InterlockedDecrement(&refCount_);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    // IAudioClient
+    HRESULT STDMETHODCALLTYPE Initialize(
+        AUDCLNT_SHAREMODE ShareMode,
+        DWORD StreamFlags,
+        REFERENCE_TIME hnsBufferDuration,
+        REFERENCE_TIME hnsPeriodicity,
+        const WAVEFORMATEX *pFormat,
+        LPCGUID AudioSessionGuid) override
+    {
+        HRESULT hr = inner_->Initialize(ShareMode, StreamFlags, hnsBufferDuration, hnsPeriodicity, pFormat, AudioSessionGuid);
+        // On Windows 7, newer Win10 stream flags (e.g. AUTOCONVERTPCM 0x80000000 /
+        // SRC_DEFAULT_QUALITY 0x08000000) may be rejected with E_INVALIDARG; retry cleanly without them.
+        if (hr == E_INVALIDARG && (StreamFlags & 0x88000000UL) != 0) {
+            DWORD stripped = StreamFlags & ~0x88000000UL;
+            if (KxDiagEnabled()) {
+                KxDiagBuf b; KxDiagInit(&b, "kxcm2");
+                KxDiagAscii(&b, "IAudioClient::Initialize retrying without Win10 flags ");
+                KxDiagHex32(&b, StreamFlags); KxDiagAscii(&b, " -> "); KxDiagHex32(&b, stripped);
+                KxDiagEmit(&b);
+            }
+            hr = inner_->Initialize(ShareMode, stripped, hnsBufferDuration, hnsPeriodicity, pFormat, AudioSessionGuid);
+        }
+        if (FAILED(hr) && KxDiagEnabled()) {
+            KxDiagBuf b; KxDiagInit(&b, "kxcm2");
+            KxDiagAscii(&b, "IAudioClient::Initialize FAILED flags="); KxDiagHex32(&b, StreamFlags);
+            KxDiagAscii(&b, " hr="); KxDiagHex32(&b, (unsigned long)hr);
+            KxDiagEmit(&b);
+        }
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32 *pNumBufferFrames) override { return inner_->GetBufferSize(pNumBufferFrames); }
+    HRESULT STDMETHODCALLTYPE GetStreamLatency(REFERENCE_TIME *phnsLatency) override { return inner_->GetStreamLatency(phnsLatency); }
+    HRESULT STDMETHODCALLTYPE GetCurrentPadding(UINT32 *pNumPaddingFrames) override { return inner_->GetCurrentPadding(pNumPaddingFrames); }
+    HRESULT STDMETHODCALLTYPE IsFormatSupported(AUDCLNT_SHAREMODE ShareMode, const WAVEFORMATEX *pFormat, WAVEFORMATEX **ppClosestMatch) override {
+        return inner_->IsFormatSupported(ShareMode, pFormat, ppClosestMatch);
+    }
+    HRESULT STDMETHODCALLTYPE GetMixFormat(WAVEFORMATEX **ppDeviceFormat) override { return inner_->GetMixFormat(ppDeviceFormat); }
+    HRESULT STDMETHODCALLTYPE GetDevicePeriod(REFERENCE_TIME *phnsDefaultDevicePeriod, REFERENCE_TIME *phnsMinimumDevicePeriod) override {
+        return inner_->GetDevicePeriod(phnsDefaultDevicePeriod, phnsMinimumDevicePeriod);
+    }
+    HRESULT STDMETHODCALLTYPE Start() override { return inner_->Start(); }
+    HRESULT STDMETHODCALLTYPE Stop() override { return inner_->Stop(); }
+    HRESULT STDMETHODCALLTYPE Reset() override { return inner_->Reset(); }
+    HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE eventHandle) override { return inner_->SetEventHandle(eventHandle); }
+    HRESULT STDMETHODCALLTYPE GetService(REFIID riid, void **ppv) override { return inner_->GetService(riid, ppv); }
+
+    // IAudioClient2
+    HRESULT STDMETHODCALLTYPE IsOffloadCapable(AUDIO_STREAM_CATEGORY, BOOL *pbOffloadCapable) override {
+        if (!pbOffloadCapable) return E_POINTER;
+        *pbOffloadCapable = FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetClientProperties(const AudioClientProperties *pProperties) override {
+        if (!pProperties) return E_POINTER;
+        if (pProperties->cbSize < 12) return E_INVALIDARG;
+        size_t copySz = (pProperties->cbSize < sizeof(props_)) ? pProperties->cbSize : sizeof(props_);
+        memcpy(&props_, pProperties, copySz);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBufferSizeLimits(
+        const WAVEFORMATEX *pFormat,
+        BOOL,
+        REFERENCE_TIME *phnsMinBufferDuration,
+        REFERENCE_TIME *phnsMaxBufferDuration) override
+    {
+        if (!pFormat || !phnsMinBufferDuration || !phnsMaxBufferDuration) return E_POINTER;
+        REFERENCE_TIME defP = 100000, minP = 30000;
+        inner_->GetDevicePeriod(&defP, &minP);
+        if (minP <= 0) minP = 30000;
+        if (defP <= 0) defP = 100000;
+        *phnsMinBufferDuration = minP;
+        *phnsMaxBufferDuration = defP * 20;
+        return S_OK;
+    }
+
+    // IAudioClient3
+    HRESULT STDMETHODCALLTYPE GetSharedModeEnginePeriod(
+        const WAVEFORMATEX *pFormat,
+        UINT32 *pDefaultPeriodInFrames,
+        UINT32 *pFundamentalPeriodInFrames,
+        UINT32 *pMinPeriodInFrames,
+        UINT32 *pMaxPeriodInFrames) override
+    {
+        if (!pFormat || !pDefaultPeriodInFrames || !pFundamentalPeriodInFrames ||
+            !pMinPeriodInFrames || !pMaxPeriodInFrames) return E_POINTER;
+        REFERENCE_TIME defP = 100000, minP = 100000;
+        inner_->GetDevicePeriod(&defP, &minP);
+        UINT32 defF = PeriodToFrames(defP, pFormat->nSamplesPerSec);
+        UINT32 minF = PeriodToFrames(minP, pFormat->nSamplesPerSec);
+        if (minF > defF) minF = defF;
+        *pDefaultPeriodInFrames     = defF;
+        *pFundamentalPeriodInFrames = 1;
+        *pMinPeriodInFrames         = minF;
+        *pMaxPeriodInFrames         = defF * 4;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentSharedModeEnginePeriod(
+        WAVEFORMATEX **ppFormat,
+        UINT32 *pCurrentPeriodInFrames) override
+    {
+        if (!ppFormat || !pCurrentPeriodInFrames) return E_POINTER;
+        HRESULT hr = inner_->GetMixFormat(ppFormat);
+        if (FAILED(hr) || !*ppFormat) return hr;
+        REFERENCE_TIME defP = 100000, minP = 100000;
+        inner_->GetDevicePeriod(&defP, &minP);
+        *pCurrentPeriodInFrames = PeriodToFrames(defP, (*ppFormat)->nSamplesPerSec);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE InitializeSharedAudioStream(
+        DWORD StreamFlags,
+        UINT32 PeriodInFrames,
+        const WAVEFORMATEX *pFormat,
+        LPCGUID AudioSessionGuid) override
+    {
+        if (!pFormat) return E_POINTER;
+        REFERENCE_TIME hns = 0;
+        if (PeriodInFrames > 0 && pFormat->nSamplesPerSec > 0) {
+            hns = (REFERENCE_TIME)(((ULONGLONG)PeriodInFrames * 10000000ULL) / pFormat->nSamplesPerSec);
+        }
+        return this->Initialize(AUDCLNT_SHAREMODE_SHARED, StreamFlags, hns, 0, pFormat, AudioSessionGuid);
+    }
+};
+
+class KxMMDevice : public IMMDevice {
+    volatile LONG refCount_;
+    IMMDevice *inner_;
+public:
+    KxMMDevice(IMMDevice *inner) : refCount_(1), inner_(inner) { inner_->AddRef(); }
+    ~KxMMDevice() { if (inner_) inner_->Release(); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+        if (!ppv) return E_POINTER;
+        if (GuidEq(riid, kIID_IUnknown) || GuidEq(riid, kIID_IMMDevice)) {
+            *ppv = static_cast<IMMDevice *>(this);
+            AddRef();
+            return S_OK;
+        }
+        return inner_->QueryInterface(riid, ppv);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refCount_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = (ULONG)InterlockedDecrement(&refCount_);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE Activate(REFIID iid, DWORD dwClsCtx, PROPVARIANT *pActivationParams, void **ppInterface) override {
+        if (!ppInterface) return E_POINTER;
+        if (GuidEq(iid, kIID_IAudioClient2) || GuidEq(iid, kIID_IAudioClient3)) {
+            HRESULT hr = inner_->Activate(iid, dwClsCtx, pActivationParams, ppInterface);
+            if (SUCCEEDED(hr) && *ppInterface) return hr;
+            IAudioClient *ac = nullptr;
+            hr = inner_->Activate(kIID_IAudioClient, dwClsCtx, pActivationParams, (void **)&ac);
+            if (FAILED(hr) || !ac) {
+                *ppInterface = nullptr;
+                return hr;
+            }
+            KxAudioClient3 *wrapped = new KxAudioClient3(ac);
+            ac->Release();
+            if (!wrapped) { *ppInterface = nullptr; return E_OUTOFMEMORY; }
+            *ppInterface = static_cast<IAudioClient3 *>(wrapped);
+            return S_OK;
+        }
+        return inner_->Activate(iid, dwClsCtx, pActivationParams, ppInterface);
+    }
+    HRESULT STDMETHODCALLTYPE OpenPropertyStore(DWORD stgmAccess, IPropertyStore **ppProperties) override {
+        return inner_->OpenPropertyStore(stgmAccess, ppProperties);
+    }
+    HRESULT STDMETHODCALLTYPE GetId(LPWSTR *ppstrId) override { return inner_->GetId(ppstrId); }
+    HRESULT STDMETHODCALLTYPE GetState(DWORD *pdwState) override { return inner_->GetState(pdwState); }
+};
+
+class KxMMDeviceCollection : public IMMDeviceCollection {
+    volatile LONG refCount_;
+    IMMDeviceCollection *inner_;
+public:
+    KxMMDeviceCollection(IMMDeviceCollection *inner) : refCount_(1), inner_(inner) { inner_->AddRef(); }
+    ~KxMMDeviceCollection() { if (inner_) inner_->Release(); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+        if (!ppv) return E_POINTER;
+        if (GuidEq(riid, kIID_IUnknown) || GuidEq(riid, kIID_IMMDeviceColl)) {
+            *ppv = static_cast<IMMDeviceCollection *>(this);
+            AddRef();
+            return S_OK;
+        }
+        return inner_->QueryInterface(riid, ppv);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refCount_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = (ULONG)InterlockedDecrement(&refCount_);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE GetCount(UINT *pcDevices) override { return inner_->GetCount(pcDevices); }
+    HRESULT STDMETHODCALLTYPE Item(UINT nDevice, IMMDevice **ppDevice) override {
+        if (!ppDevice) return E_POINTER;
+        IMMDevice *raw = nullptr;
+        HRESULT hr = inner_->Item(nDevice, &raw);
+        if (FAILED(hr) || !raw) { *ppDevice = nullptr; return hr; }
+        KxMMDevice *wrapped = new KxMMDevice(raw);
+        raw->Release();
+        if (!wrapped) { *ppDevice = nullptr; return E_OUTOFMEMORY; }
+        *ppDevice = wrapped;
+        return S_OK;
+    }
+};
+
+class KxMMDeviceEnumerator : public IMMDeviceEnumerator {
+    volatile LONG refCount_;
+    IMMDeviceEnumerator *inner_;
+public:
+    KxMMDeviceEnumerator(IMMDeviceEnumerator *inner) : refCount_(1), inner_(inner) { inner_->AddRef(); }
+    ~KxMMDeviceEnumerator() { if (inner_) inner_->Release(); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+        if (!ppv) return E_POINTER;
+        if (GuidEq(riid, kIID_IUnknown) || GuidEq(riid, kIID_IMMDeviceEnum)) {
+            *ppv = static_cast<IMMDeviceEnumerator *>(this);
+            AddRef();
+            return S_OK;
+        }
+        return inner_->QueryInterface(riid, ppv);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refCount_); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = (ULONG)InterlockedDecrement(&refCount_);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    HRESULT STDMETHODCALLTYPE EnumAudioEndpoints(EDataFlow dataFlow, DWORD dwStateMask, IMMDeviceCollection **ppDevices) override {
+        if (!ppDevices) return E_POINTER;
+        IMMDeviceCollection *raw = nullptr;
+        HRESULT hr = inner_->EnumAudioEndpoints(dataFlow, dwStateMask, &raw);
+        if (FAILED(hr) || !raw) { *ppDevices = nullptr; return hr; }
+        KxMMDeviceCollection *wrapped = new KxMMDeviceCollection(raw);
+        raw->Release();
+        if (!wrapped) { *ppDevices = nullptr; return E_OUTOFMEMORY; }
+        *ppDevices = wrapped;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDefaultAudioEndpoint(EDataFlow dataFlow, ERole role, IMMDevice **ppEndpoint) override {
+        if (!ppEndpoint) return E_POINTER;
+        IMMDevice *raw = nullptr;
+        HRESULT hr = inner_->GetDefaultAudioEndpoint(dataFlow, role, &raw);
+        if (FAILED(hr) || !raw) { *ppEndpoint = nullptr; return hr; }
+        KxMMDevice *wrapped = new KxMMDevice(raw);
+        raw->Release();
+        if (!wrapped) { *ppEndpoint = nullptr; return E_OUTOFMEMORY; }
+        *ppEndpoint = wrapped;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDevice(LPCWSTR pwstrId, IMMDevice **ppDevice) override {
+        if (!ppDevice) return E_POINTER;
+        IMMDevice *raw = nullptr;
+        HRESULT hr = inner_->GetDevice(pwstrId, &raw);
+        if (FAILED(hr) || !raw) { *ppDevice = nullptr; return hr; }
+        KxMMDevice *wrapped = new KxMMDevice(raw);
+        raw->Release();
+        if (!wrapped) { *ppDevice = nullptr; return E_OUTOFMEMORY; }
+        *ppDevice = wrapped;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE RegisterEndpointNotificationCallback(IMMNotificationClient *pClient) override {
+        return inner_->RegisterEndpointNotificationCallback(pClient);
+    }
+    HRESULT STDMETHODCALLTYPE UnregisterEndpointNotificationCallback(IMMNotificationClient *pClient) override {
+        return inner_->UnregisterEndpointNotificationCallback(pClient);
+    }
+};
+
 typedef HRESULT (WINAPI *PFN_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
 typedef HRESULT (WINAPI *PFN_CoCreateInstanceEx)(REFCLSID, IUnknown *, DWORD, COSERVERINFO *, DWORD, MULTI_QI *);
 typedef HRESULT (WINAPI *PFN_RoGetActivationFactory)(PVOID, REFIID, void **);
@@ -328,7 +656,19 @@ HRESULT WINAPI Ext_CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD 
         if (h) pOrig = (PFN_CoCreateInstance)(void *)GetProcAddress(h, "CoCreateInstance");
     }
     HRESULT hr = pOrig ? pOrig(rclsid, pUnkOuter, dwClsContext, riid, ppv) : E_FAIL;
-    if ((hr == REGDB_E_CLASSNOTREG || hr == E_NOINTERFACE || hr == CO_E_CLASSSTRING) && KxDiagEnabled()) {
+    if (SUCCEEDED(hr) && ppv && *ppv && GuidEq(rclsid, kCLSID_MMDeviceEnum) &&
+        (GuidEq(riid, kIID_IMMDeviceEnum) || GuidEq(riid, kIID_IUnknown))) {
+        IMMDeviceEnumerator *raw = nullptr;
+        if (SUCCEEDED(((IUnknown *)(*ppv))->QueryInterface(kIID_IMMDeviceEnum, (void **)&raw)) && raw) {
+            KxMMDeviceEnumerator *wrapped = new KxMMDeviceEnumerator(raw);
+            raw->Release();
+            if (wrapped) {
+                ((IUnknown *)(*ppv))->Release();
+                *ppv = static_cast<IMMDeviceEnumerator *>(wrapped);
+            }
+        }
+    }
+    if ((hr == REGDB_E_CLASSNOTREG || hr == CLASS_E_CLASSNOTAVAILABLE || hr == E_NOINTERFACE || hr == CO_E_CLASSSTRING) && KxDiagEnabled()) {
         KxDiagBuf b; KxDiagInit(&b, "kxcm2");
         KxDiagAscii(&b, "CoCreateInstance FAILED CLSID="); KxDiagGuid(&b, &rclsid);
         KxDiagAscii(&b, " IID="); KxDiagGuid(&b, &riid);
@@ -359,7 +699,23 @@ HRESULT WINAPI Ext_CoCreateInstanceEx(REFCLSID rclsid, IUnknown *pUnkOuter, DWOR
         if (h) pOrig = (PFN_CoCreateInstanceEx)(void *)GetProcAddress(h, "CoCreateInstanceEx");
     }
     HRESULT hr = pOrig ? pOrig(rclsid, pUnkOuter, dwClsCtx, pServerInfo, dwCount, pResults) : E_FAIL;
-    if ((hr == REGDB_E_CLASSNOTREG || hr == E_NOINTERFACE || hr == CO_E_CLASSSTRING) && KxDiagEnabled()) {
+    if (SUCCEEDED(hr) && pResults && GuidEq(rclsid, kCLSID_MMDeviceEnum)) {
+        for (DWORD i = 0; i < dwCount; ++i) {
+            if (SUCCEEDED(pResults[i].hr) && pResults[i].pItf && pResults[i].pIID &&
+                (GuidEq(*pResults[i].pIID, kIID_IMMDeviceEnum) || GuidEq(*pResults[i].pIID, kIID_IUnknown))) {
+                IMMDeviceEnumerator *raw = nullptr;
+                if (SUCCEEDED(pResults[i].pItf->QueryInterface(kIID_IMMDeviceEnum, (void **)&raw)) && raw) {
+                    KxMMDeviceEnumerator *wrapped = new KxMMDeviceEnumerator(raw);
+                    raw->Release();
+                    if (wrapped) {
+                        pResults[i].pItf->Release();
+                        pResults[i].pItf = static_cast<IMMDeviceEnumerator *>(wrapped);
+                    }
+                }
+            }
+        }
+    }
+    if ((hr == REGDB_E_CLASSNOTREG || hr == CLASS_E_CLASSNOTAVAILABLE || hr == E_NOINTERFACE || hr == CO_E_CLASSSTRING) && KxDiagEnabled()) {
         KxDiagBuf b; KxDiagInit(&b, "kxcm2");
         KxDiagAscii(&b, "CoCreateInstanceEx FAILED CLSID="); KxDiagGuid(&b, &rclsid);
         if (pResults && dwCount > 0 && pResults[0].pIID) {
