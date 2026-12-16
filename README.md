@@ -9,7 +9,7 @@ Tested on Windows 7 Ultimate SP1 x64 with i486/VxKex `1.2.3.2383` and hardware D
 | Application | Status | Notes & Known Issues |
 |---|---|---|
 | **Zed** (Rust GPUI editor) | **Works** | Launches and renders on the GPU via `kxd2.dll`, DirectWrite fonts via `dwrite:dwrw10`, and `CoreMessaging.dll!CreateDispatcherQueueController` stubbed via `kxcmsg.dll`. |
-| **DiscordPhoenix** (Rust GPUI Discord client) | **Works with limitations** | **Working:** Sign-in, chat/DMs/servers, hardware Direct3D 11 GPU rendering (`software=false`), crisp DirectWrite fonts (`dwrite:dwrw10`), WASAPI audio, NVENC encoding, and `DiscordSystemHelper.exe` (`TraceQueryInformation`).<br>**Known issues:**<br>• **No inline video decoder yet:** Embedded H.264/video playback displays *"Some content requires the Windows Media Feature Pack to view"* / *"This device has no decoder"* (Media Foundation / NVDEC decoding is not yet bridged).<br>• **No per-app screen-share audio capture:** `ActivateAudioInterfaceAsync` is stubbed (`E_NOTIMPL`), so Windows 10+ process loopback audio capture is unavailable on Windows 7.<br>• **External runtimes needed:** Requires `xinput1_3.dll` (or a copy of `System32\XInput9_1_0.dll`) and the Microsoft Visual C++ 2015–2022 x64 runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`). |
+| **DiscordPhoenix** (Rust GPUI Discord client) | **Works** | **Working:** Sign-in, chat/DMs/servers, mouse hover, file upload/save dialogs, hardware Direct3D 11 GPU rendering (`software=false`), crisp DirectWrite fonts (`dwrite:dwrw10`), full WASAPI audio (voice speakers, microphone, loopback, and notifications via `IAudioClient2`/`3`), inline H.264/AAC video playback (Media Foundation via `kxmf.dll`) + CUDA/NVDEC & NVENC GPU video acceleration (via `kxk32.dll`), and `DiscordSystemHelper.exe` (`TraceQueryInformation`).<br>**Notes:**<br>• Per-app Go Live process-loopback audio capture (`ActivateAudioInterfaceAsync`, Windows 10 21H1+ kernel feature) is stubbed (`E_NOTIMPL`).<br>• Requires `xinput1_3.dll` (or a copy of `System32\XInput9_1_0.dll`) and the Microsoft Visual C++ 2015–2022 x64 runtime (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`). |
 | **Other GPUI / Rust apps** | **Untested** | Use **Scan APIs** and **Launch & Diagnose** in `VxKexGpuiSetup.exe` — if anything is missing or fails at runtime, it will generate a diagnostic log you can submit via [GitHub Issues](https://github.com/Windroid234/vxkex-gpui/issues/new?template=missing-api.yml). |
 
 ## Requirements
@@ -21,11 +21,11 @@ Tested on Windows 7 Ultimate SP1 x64 with i486/VxKex `1.2.3.2383` and hardware D
 
 ## Quick Start
 
-1. Download and extract the latest `vxkex-gpui-win7-x64.zip` release (or build from source below) so that `VxKexGpuiSetup.exe` and all 8 `*.dll` files are in the same folder.
+1. Download and extract the latest `vxkex-gpui-win7-x64.zip` release (or build from source below) so that `VxKexGpuiSetup.exe` and all 10 `*.dll` files are in the same folder.
 2. Run **`VxKexGpuiSetup.exe`** (native Windows 7 Aero GUI, prompts for UAC elevation automatically):
    - Click **Auto-Detect** to find installed GPUI apps (DiscordPhoenix, Zed), or click **Add .exe...** to select any 64-bit executable.
    - Click **Apply to Selected** (or **Apply to All**). The tool will:
-     1. Copy all 8 extension DLLs into `<VxKex>\Kex64`.
+     1. Copy all 10 extension DLLs into `<VxKex>\Kex64`.
      2. Enable VxKex for each target executable via `KexCfg.exe`.
      3. Configure `KEX_DllRewriteEntries` (plus optional `dwrite:dwrw10` and Windows 10 version spoofing).
      4. Automatically run the **built-in PE import scanner** to check if any Windows 8/10/11 APIs are still missing.
@@ -58,13 +58,15 @@ VxKexGpuiSetup.exe /status
 
 ## Included Extension DLLs
 
-All 8 DLLs are standalone, zero-CRT, Windows 7 x64 (`subsystem 6.01`), and plug into VxKex via `KEX_DllRewriteEntries`:
+All 10 DLLs are standalone, zero-CRT, Windows 7 x64 (`subsystem 6.01`), and plug into VxKex via `KEX_DllRewriteEntries`:
 
 | DLL | Rewrites | Purpose |
 |---|---|---|
 | `kxd2.dll` | `dxgi:kxd2`, `dcomp:kxd2` | Wraps VxKex `KxDx.dll` and bridges DirectComposition (`IDCompositionDevice` / `IDCompositionDesktopDevice` / `IDCompositionDevice3`, targets, visuals, transforms, clips) + `IDXGIFactory2::CreateSwapChainForComposition` (`IDXGISwapChain3`) onto native hardware `CreateSwapChainForHwnd` via on-GPU VRAM-to-VRAM `ID3D11DeviceContext::CopyResource` + hardware `Present`. |
 | `kxusr.dll` | `user32:kxusr` | Wraps VxKex `KxUser.dll` and strips the Windows 8+ `WS_EX_NOREDIRECTIONBITMAP` (`0x00200000`) extended style in `CreateWindowExW` / `CreateWindowExA` (which otherwise fails with `0x80070057` on Windows 7). |
-| `kxcm2.dll` | `ole32:kxcm2`, `combase:kxcm2` | Wraps VxKex `KxCom.dll` and provides COM stubs for Windows 8+ `CLSID_DirectManipulationManager` (`IDirectManipulationManager`, `IDirectManipulationUpdateManager`, `IDirectManipulationViewport`, `IDirectManipulationContent`, `IDirectManipulationPrimaryContent`). |
+| `kxcm2.dll` | `ole32:kxcm2`, `combase:kxcm2` | Wraps VxKex `KxCom.dll`, provides COM stubs for Windows 8+ `CLSID_DirectManipulationManager`, and wraps `CLSID_MMDeviceEnumerator` → `IMMDevice` → **`IAudioClient2` / `IAudioClient3`** over Windows 7's native `IAudioClient` for full WASAPI audio playback, microphone capture, and loopback. |
+| `kxmf.dll` | `mfplat:kxmf` | Forwards Windows 7 `MFPlat.dll` + VxKex `mfdevmgr`/`KxDx` DXGI Media Foundation exports and implements Windows 10's **`MFTEnum2`** over `MFTEnumEx` so H.264 & AAC decoders enumerate cleanly. |
+| `kxk32.dll` | `kernel32:kxk32` | Wraps VxKex `KxBase.dll` and normalizes `GetModuleFileNameW/A` for VxKex system DLL rewrites (`kxbase`/`kxk32` → `System32\kernel32.dll`, `kxmf` → `System32\mfplat.dll`) so System32 directory checks (CUDA/NVDEC and Media Foundation loaders) succeed. |
 | `kxcr2.dll` | `crypt32:kxcr2` | Clamps `CERT_CHAIN_ENGINE_CONFIG.cbSize` from `88` (Windows 8+ SDK) down to `80` (Windows 7 max) in `CertCreateCertificateChainEngine` so `rustls-platform-verifier` / `reqwest` succeeds on Windows 7. |
 | `kxgdi.dll` | `gdi32:kxgdi`, `api-ms-win-dx-d3dkmt:kxgdi` | Implements `D3DKMTGetMultiPlaneOverlayCaps` (`STATUS_NOT_SUPPORTED` + zeroed caps) and `D3DKMTOpenAdapterFromLuid` (native passthrough if present, SetupAPI/GDI adapter enumeration fallback on stock Win7 SP1). |
 | `kxmmdev.dll` | `mmdevapi:kxmmdev` | Stubs `ActivateAudioInterfaceAsync` (`E_NOTIMPL`) for Windows 10+ process loopback audio capture. |
@@ -74,7 +76,7 @@ All 8 DLLs are standalone, zero-CRT, Windows 7 x64 (`subsystem 6.01`), and plug 
 Full `KEX_DllRewriteEntries` string applied by `VxKexGpuiSetup.exe` (including VxKex's bundled `dwrw10.dll` for modern DirectWrite font rasterization):
 
 ```text
-gdi32:kxgdi|api-ms-win-dx-d3dkmt:kxgdi|mmdevapi:kxmmdev|user32:kxusr|dxgi:kxd2|dcomp:kxd2|ole32:kxcm2|combase:kxcm2|crypt32:kxcr2|advapi32:kxadv2|coremessaging:kxcmsg|dwrite:dwrw10
+gdi32:kxgdi|api-ms-win-dx-d3dkmt:kxgdi|mmdevapi:kxmmdev|user32:kxusr|dxgi:kxd2|dcomp:kxd2|ole32:kxcm2|combase:kxcm2|crypt32:kxcr2|advapi32:kxadv2|coremessaging:kxcmsg|mfplat:kxmf|kernel32:kxk32|dwrite:dwrw10
 ```
 
 ## Building from Source
@@ -89,7 +91,7 @@ Requires [w64devkit](https://github.com/skeeto/w64devkit) (MinGW-w64 x64 GCC/G++
 .\build.ps1 -ToolchainBin "C:\path\to\w64devkit\bin" -BuildTests
 ```
 
-Outputs all 8 DLLs and `VxKexGpuiSetup.exe` (plus `test_kxd2.exe` and `test_scanner.exe` when `-BuildTests` is passed) to `out\x64\`.
+Outputs all 10 DLLs and `VxKexGpuiSetup.exe` (plus `test_kxd2.exe`, `test_scanner.exe`, and `test_diag.exe` when `-BuildTests` is passed) to `out\x64\`.
 
 ## License
 

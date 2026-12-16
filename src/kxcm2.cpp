@@ -610,6 +610,7 @@ public:
 
 typedef HRESULT (WINAPI *PFN_CoCreateInstance)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
 typedef HRESULT (WINAPI *PFN_CoCreateInstanceEx)(REFCLSID, IUnknown *, DWORD, COSERVERINFO *, DWORD, MULTI_QI *);
+typedef HRESULT (WINAPI *PFN_CoGetClassObject)(REFCLSID, DWORD, LPVOID, REFIID, LPVOID *);
 typedef HRESULT (WINAPI *PFN_RoGetActivationFactory)(PVOID, REFIID, void **);
 typedef HRESULT (WINAPI *PFN_RoActivateInstance)(PVOID, void **);
 typedef PCWSTR  (WINAPI *PFN_WindowsGetStringRawBuffer)(PVOID, UINT32 *);
@@ -721,6 +722,23 @@ HRESULT WINAPI Ext_CoCreateInstanceEx(REFCLSID rclsid, IUnknown *pUnkOuter, DWOR
         if (pResults && dwCount > 0 && pResults[0].pIID) {
             KxDiagAscii(&b, " IID="); KxDiagGuid(&b, pResults[0].pIID);
         }
+        KxDiagAscii(&b, " hr="); KxDiagHex32(&b, (unsigned long)hr);
+        KxDiagEmit(&b);
+    }
+    return hr;
+}
+
+HRESULT WINAPI Ext_CoGetClassObject(REFCLSID rclsid, DWORD dwClsContext, LPVOID pvReserved, REFIID riid, LPVOID *ppv) {
+    static PFN_CoGetClassObject pOrig = nullptr;
+    if (!pOrig) {
+        HMODULE h = GetKxCom();
+        if (h) pOrig = (PFN_CoGetClassObject)(void *)GetProcAddress(h, "CoGetClassObject");
+    }
+    HRESULT hr = pOrig ? pOrig(rclsid, dwClsContext, pvReserved, riid, ppv) : E_FAIL;
+    if ((hr == REGDB_E_CLASSNOTREG || hr == CLASS_E_CLASSNOTAVAILABLE || hr == E_NOINTERFACE) && KxDiagEnabled()) {
+        KxDiagBuf b; KxDiagInit(&b, "kxcm2");
+        KxDiagAscii(&b, "CoGetClassObject FAILED CLSID="); KxDiagGuid(&b, &rclsid);
+        KxDiagAscii(&b, " IID="); KxDiagGuid(&b, &riid);
         KxDiagAscii(&b, " hr="); KxDiagHex32(&b, (unsigned long)hr);
         KxDiagEmit(&b);
     }

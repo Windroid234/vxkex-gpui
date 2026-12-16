@@ -44,7 +44,7 @@ EXPORTS
     CoGetCallState=KxCom.CoGetCallState
     CoGetCallerTID=KxCom.CoGetCallerTID
     CoGetCancelObject=KxCom.CoGetCancelObject
-    CoGetClassObject=KxCom.CoGetClassObject
+    CoGetClassObject=Ext_CoGetClassObject
     CoGetClassVersion=KxCom.CoGetClassVersion
     CoGetComCatalog=KxCom.CoGetComCatalog
     CoGetContextToken=KxCom.CoGetContextToken
