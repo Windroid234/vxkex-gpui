@@ -1,0 +1,27 @@
+# Build outputs & binaries
+out/
+dist/
+*.dll
+*.exe
+*.o
+*.a
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+
+# Local portable toolchain (w64devkit / MinGit)
+toolchain/
+
+# Logs & archives
+deploy.log
+*.log
+*.zip
+*.7z
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

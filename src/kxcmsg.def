@@ -1,0 +1,3 @@
+LIBRARY kxcmsg
+EXPORTS
+    CreateDispatcherQueueController=Ext_CreateDispatcherQueueController

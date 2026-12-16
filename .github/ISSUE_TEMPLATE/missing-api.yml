@@ -1,0 +1,49 @@
+name: Missing API / Compatibility Report
+description: Report missing Windows 8/10/11 APIs or runtime failures captured by VxKexGpuiSetup.exe
+title: "Compatibility report: "
+labels: ["missing-api"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a compatibility issue!
+        If **VxKexGpuiSetup.exe** generated `vxkex-gpui-diag.log` (**Launch & Diagnose**) or `vxkex-gpui-missing-apis.log` (**Scan APIs**), please paste its contents or drag-and-drop the file below.
+
+  - type: input
+    id: app-name
+    attributes:
+      label: Target Application Name & Version
+      description: What application were you trying to run on Windows 7?
+      placeholder: "e.g. Zed 0.180.0, DiscordPhoenix, or another GPUI / Rust app"
+    validations:
+      required: true
+
+  - type: textarea
+    id: log-file
+    attributes:
+      label: Diagnostic Log (vxkex-gpui-diag.log or vxkex-gpui-missing-apis.log)
+      description: Paste the full contents of `vxkex-gpui-diag.log` (from **Launch & Diagnose**) or `vxkex-gpui-missing-apis.log` (from **Scan APIs**), or drag-and-drop the file here.
+      placeholder: |
+        === vxkex-gpui Missing API Diagnostic Report ===
+        Target: ...
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: env-details
+    attributes:
+      label: Windows 7 Environment
+      description: Mention your VxKex version, GPU + driver version, and whether WDDM2Win7 is installed.
+      placeholder: "e.g. Win7 SP1 x64, i486/VxKex 1.2.3, WDDM2Win7 installed, NVIDIA RTX 4050"
+    validations:
+      required: false
+
+  - type: textarea
+    id: runtime-error
+    attributes:
+      label: Runtime Error / Additional Notes (optional)
+      description: If the app passed the static scan but still showed an error popup or crash at runtime, describe it or attach a screenshot.
+      placeholder: "e.g. 'The procedure entry point ... could not be located' or 'Class not registered (0x80040154)'"
+    validations:
+      required: false

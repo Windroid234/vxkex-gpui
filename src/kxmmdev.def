@@ -1,0 +1,7 @@
+LIBRARY kxmmdev
+EXPORTS
+    ActivateAudioInterfaceAsync=Ext_ActivateAudioInterfaceAsync
+    DllCanUnloadNow=mmdevapi.DllCanUnloadNow
+    DllGetClassObject=mmdevapi.DllGetClassObject
+    DllRegisterServer=mmdevapi.DllRegisterServer
+    DllUnregisterServer=mmdevapi.DllUnregisterServer
