@@ -39,7 +39,9 @@ static const wchar_t *kDllNames[] = {
     L"kxcm2.dll",
     L"kxcr2.dll",
     L"kxadv2.dll",
-    L"kxcmsg.dll"
+    L"kxcmsg.dll",
+    L"kxmf.dll",
+    L"kxk32.dll"
 };
 static const int kDllCount = (int)(sizeof(kDllNames) / sizeof(kDllNames[0]));
 
@@ -61,6 +63,8 @@ static const RewritePair kRewrites[] = {
     { L"crypt32",              L"crypt32:kxcr2",              false },
     { L"advapi32",             L"advapi32:kxadv2",            false },
     { L"coremessaging",        L"coremessaging:kxcmsg",       false },
+    { L"mfplat",               L"mfplat:kxmf",                false },
+    { L"kernel32",             L"kernel32:kxk32",             false },
     { L"dwrite",               L"dwrite:dwrw10",              true  }
 };
 static const int kRewriteCount = (int)(sizeof(kRewrites) / sizeof(kRewrites[0]));
@@ -794,7 +798,8 @@ static void AutoDetectPrograms() {
         la + L"\\DiscordPhoenix\\app\\Discord.exe",
         la + L"\\DiscordPhoenix\\app\\DiscordSystemHelper.exe",
         la + L"\\DiscordPhoenix\\app\\Discord Helper (Crash Handler).exe",
-        la + L"\\DiscordPhoenix\\app\\discord_media.exe"
+        la + L"\\DiscordPhoenix\\app\\discord_media.exe",
+        la + L"\\DiscordPhoenix\\app\\video-codec-probe.exe"
     };
 
     for (const auto &c : candidates) {

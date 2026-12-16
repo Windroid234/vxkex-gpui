@@ -259,12 +259,15 @@ class Resolver {
                 out.push_back("kxadv2.dll");
             } else if (stem == "coremessaging") {
                 out.push_back("kxcmsg.dll");
+            } else if (stem == "mfplat") {
+                out.push_back("kxmf.dll");
             } else if (stem == "dwrite" && useDwrite_) {
                 out.push_back("dwrw10.dll");
             }
             // 2. i486/VxKex built-in rewrites
             else if (stem == "kernel32" || stem == "kernelbase" || stem == "cfgmgr32" ||
                      StartsWithA(stem, "api-ms-win-core-")) {
+                if (stem == "kernel32") out.push_back("kxk32.dll");
                 out.push_back("kxbase.dll");
                 out.push_back("kxnt.dll");
             } else if (stem == "ntdll") {

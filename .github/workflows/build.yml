@@ -39,6 +39,7 @@ jobs:
           $expected = @(
             'kxgdi.dll', 'kxmmdev.dll', 'kxusr.dll', 'kxd2.dll',
             'kxcm2.dll', 'kxcr2.dll', 'kxadv2.dll', 'kxcmsg.dll',
+            'kxmf.dll', 'kxk32.dll',
             'VxKexGpuiSetup.exe'
           )
           foreach ($f in $expected) {

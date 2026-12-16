@@ -35,7 +35,7 @@ typedef struct _KxDiagBuf {
     int      len;
 } KxDiagBuf;
 
-static int KxDiagEnabled(void) {
+static inline int KxDiagEnabled(void) {
     static int state = 0; /* 0 = uninit, 1 = off, 2 = on */
     if (state == 0) {
         KX_DWORD savedErr = GetLastError();

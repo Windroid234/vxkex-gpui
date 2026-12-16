@@ -48,7 +48,9 @@ New-ImportLib 'k32' 'kernel32.dll' @(
     'CloseHandle', 'CreateEventW', 'DebugBreak', 'DeleteCriticalSection',
     'DisableThreadLibraryCalls', 'DuplicateHandle', 'EnterCriticalSection',
     'GetCurrentProcess', 'GetEnvironmentVariableW', 'GetLastError',
+    'GetModuleFileNameA', 'GetModuleFileNameW',
     'GetModuleHandleW', 'GetProcAddress', 'GetProcessHeap',
+    'GetSystemDirectoryA', 'GetSystemDirectoryW',
     'HeapAlloc', 'HeapFree', 'InitializeCriticalSection', 'IsBadReadPtr',
     'IsBadWritePtr', 'LeaveCriticalSection', 'LoadLibraryW', 'OutputDebugStringW',
     'QueryPerformanceCounter', 'QueryPerformanceFrequency', 'SetEvent', 'SetLastError'
@@ -92,6 +94,8 @@ Build-Dll 'kxcm2'   'kxcm2.cpp' $true  @('-lk32')
 Build-Dll 'kxcr2'   'kxcr2.c'   $false @('-lk32', '-lcr32')
 Build-Dll 'kxadv2'  'kxadv2.c'  $false @('-lk32')
 Build-Dll 'kxcmsg'  'kxcmsg.c'  $false @('-lk32')
+Build-Dll 'kxmf'    'kxmf.c'    $false @('-lk32')
+Build-Dll 'kxk32'   'kxk32.c'   $false @('-lk32')
 
 # Native Win32 GUI/CLI setup executable (Windows 7 x64, UAC manifest embedded, static runtime)
 Write-Host 'Building VxKexGpuiSetup.exe ...' -ForegroundColor Cyan
@@ -128,4 +132,4 @@ if ($BuildTests) {
 }
 
 Write-Host ''
-Write-Host "All 8 DLLs and VxKexGpuiSetup.exe built cleanly in $out" -ForegroundColor Green
+Write-Host "All 10 DLLs and VxKexGpuiSetup.exe built cleanly in $out" -ForegroundColor Green
