@@ -5,8 +5,8 @@
 // Normalizes GetModuleFileNameW / GetModuleFileNameA for VxKex system DLL
 // rewrites (kxbase.dll / kxk32.dll -> <System32>\kernel32.dll,
 // kxmf.dll -> <System32>\mfplat.dll) so applications that verify system DLLs
-// were loaded from System32 (such as Discord's NVDEC/CUDA and Media Foundation
-// loaders) pass their System32 path checks on Windows 7 + VxKex.
+// were loaded from System32 (such as CUDA/NVDEC and Media Foundation loaders)
+// pass their System32 path checks on Windows 7 + VxKex.
 //
 ///////////////////////////////////////////////////////////////////////////////
 

@@ -3,8 +3,9 @@
 // kxcm2.cpp - Extension DLL over VxKex KxCom.dll for Windows 7 (x64).
 //
 // Intercepts CoCreateInstance / CoCreateInstanceEx for Windows 8+
-// CLSID_DirectManipulationManager and provides a clean COM stub so GPUI /
-// DiscordPhoenix initializes its window cleanly on Windows 7.
+// CLSID_DirectManipulationManager and wraps CLSID_MMDeviceEnumerator to
+// provide WASAPI IAudioClient2/3 over Windows 7's native IAudioClient so
+// Rust / GPUI applications initialize cleanly on Windows 7.
 //
 ///////////////////////////////////////////////////////////////////////////////
 

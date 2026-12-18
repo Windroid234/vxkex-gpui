@@ -14,7 +14,7 @@ body:
     attributes:
       label: Target Application Name & Version
       description: What application were you trying to run on Windows 7?
-      placeholder: "e.g. Zed 0.180.0, DiscordPhoenix, or another GPUI / Rust app"
+      placeholder: "e.g. MyApp 1.0.0 (Rust / GPUI application)"
     validations:
       required: true
 

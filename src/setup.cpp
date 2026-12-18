@@ -3,8 +3,8 @@
 // setup.cpp - Native Win32 x64 GUI & CLI manager for vxkex-gpui.
 //
 // Installs our Windows 7 GPUI extension DLLs into <VxKex>\Kex64 and manages
-// per-application VxKex KEX_DllRewriteEntries cleanly for any executable
-// (Zed, DiscordPhoenix, or any other GPUI / Rust app).
+// per-application VxKex KEX_DllRewriteEntries cleanly for any Rust / GPUI
+// application on Windows 7 SP1 x64.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -755,7 +755,7 @@ static void AddProgramUnique(const std::wstring &path) {
 }
 
 static void AutoDetectPrograms() {
-    // 1. All existing IFEO entries that already have our rewrites
+    // Discover all existing IFEO entries that already have our rewrites
     HKEY hRoot = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kIfeoRoot, 0, KEY_READ | KEY_WOW64_64KEY, &hRoot) == ERROR_SUCCESS) {
         wchar_t exeName[256];
@@ -780,30 +780,6 @@ static void AutoDetectPrograms() {
             RegCloseKey(hExe);
         }
         RegCloseKey(hRoot);
-    }
-
-    // 2. Common GPUI install paths (Zed & DiscordPhoenix)
-    wchar_t localApp[MAX_PATH] = {};
-    wchar_t progFiles[MAX_PATH] = {};
-    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
-    GetEnvironmentVariableW(L"ProgramFiles", progFiles, MAX_PATH);
-
-    std::wstring la = localApp;
-    std::wstring pf = progFiles;
-
-    std::wstring candidates[] = {
-        la + L"\\Programs\\Zed\\Zed.exe",
-        la + L"\\Zed\\Zed.exe",
-        pf + L"\\Zed\\Zed.exe",
-        la + L"\\DiscordPhoenix\\app\\Discord.exe",
-        la + L"\\DiscordPhoenix\\app\\DiscordSystemHelper.exe",
-        la + L"\\DiscordPhoenix\\app\\Discord Helper (Crash Handler).exe",
-        la + L"\\DiscordPhoenix\\app\\discord_media.exe",
-        la + L"\\DiscordPhoenix\\app\\video-codec-probe.exe"
-    };
-
-    for (const auto &c : candidates) {
-        if (FileExists(c)) AddProgramUnique(c);
     }
 }
 
@@ -917,7 +893,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             WS_CHILD | WS_VISIBLE | SS_LEFT, 14, 12, 650, 20, hwnd, (HMENU)IDC_STATUS_LABEL, nullptr, nullptr);
         SetFont(gStatusLabel, gUiFont);
 
-        HWND lblApps = CreateWindowExW(0, L"STATIC", L"Target Applications (add Zed.exe, Discord.exe, or any GPUI app):",
+        HWND lblApps = CreateWindowExW(0, L"STATIC", L"Target Applications (add any 64-bit Rust / GPUI executable):",
             WS_CHILD | WS_VISIBLE, 14, 38, 500, 18, hwnd, nullptr, nullptr, nullptr);
         SetFont(lblApps, gUiFont);
 

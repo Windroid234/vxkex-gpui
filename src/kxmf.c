@@ -5,7 +5,7 @@
 //
 // Forwards all Windows 7 MFPlat.dll exports and VxKex mfdevmgr/KxDx DXGI
 // Media Foundation exports, and implements Windows 10's MFTEnum2 over
-// native Windows 7 MFPlat!MFTEnumEx so modern apps (e.g. DiscordPhoenix)
+// native Windows 7 MFPlat!MFTEnumEx so modern Rust / GPUI applications
 // can enumerate H.264 / AAC Media Foundation transforms cleanly.
 //
 ///////////////////////////////////////////////////////////////////////////////

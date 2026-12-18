@@ -3,8 +3,8 @@
 // kxcmsg.c - Extension DLL for coremessaging.dll on Windows 7 (x64).
 //
 // Provides CreateDispatcherQueueController (Windows 10 1709+) returning
-// E_NOTIMPL so apps like Zed that statically link CoreMessaging.dll for
-// optional WinRT/GraphicsCapture features start cleanly on Windows 7.
+// E_NOTIMPL so Rust / GPUI applications that statically link CoreMessaging.dll
+// for optional WinRT/GraphicsCapture features start cleanly on Windows 7.
 //
 ///////////////////////////////////////////////////////////////////////////////
 
